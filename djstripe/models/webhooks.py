@@ -5,6 +5,7 @@ Module for dj-stripe Webhook models
 import json
 import warnings
 from traceback import format_exc
+from typing import cast
 from uuid import uuid4
 
 import stripe
@@ -395,11 +396,12 @@ class WebhookEventTrigger(models.Model):
         # equals one, so compare its JSON form (as _stripe_object_to_record does).
         if hasattr(remote_data, "to_dict"):
             remote_data = json.loads(str(remote_data))
+        remote_record = cast(dict, remote_data)
 
         # process() handles the posted body, so the fields that pick the
         # handler and the account must match Stripe's copy too, not only data.
-        return local_data["data"] == remote_data["data"] and all(
-            local_data.get(key) == remote_data.get(key)
+        return local_data["data"] == remote_record["data"] and all(
+            local_data.get(key) == remote_record.get(key)
             for key in ("type", "livemode", "account")
         )
 
