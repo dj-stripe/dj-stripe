@@ -12,6 +12,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 import pytest
+import stripe
 from django.conf import settings
 from django.http.request import HttpHeaders
 from django.test import TestCase, override_settings
@@ -131,6 +132,30 @@ class TestWebhookEventTrigger(CreateAccountMixin, TestCase):
         "__defaults__",
         (None, "whsec_XXXXX", 300, "retrieve_event"),
     )
+    @patch(
+        "stripe.Event.retrieve",
+        return_value=stripe.Event.construct_from(
+            deepcopy(FAKE_EVENT_TRANSFER_CREATED), "sk_test_foo"
+        ),
+        autospec=True,
+    )
+    def test_webhook_retrieve_event_changed_type_fail(self, event_retrieve_mock):
+        # same id and data as the real event, but another type
+        forged_event = deepcopy(FAKE_EVENT_TRANSFER_CREATED)
+        forged_event["type"] = "transfer.reversed"
+
+        resp = self._send_event(forged_event, validation_method="retrieve_event")
+
+        self.assertEqual(resp.status_code, 400)
+        self.assertFalse(
+            Event.objects.filter(id=FAKE_EVENT_TRANSFER_CREATED["id"]).exists()
+        )
+
+    @patch.object(
+        WebhookEventTrigger.validate,
+        "__defaults__",
+        (None, "whsec_XXXXX", 300, "retrieve_event"),
+    )
     @patch.object(Transfer, "_attach_objects_post_save_hook")
     @patch(
         "stripe.Account.retrieve",
@@ -142,7 +167,10 @@ class TestWebhookEventTrigger(CreateAccountMixin, TestCase):
     )
     @patch(
         "stripe.Event.retrieve",
-        return_value=deepcopy(FAKE_EVENT_TRANSFER_CREATED),
+        # what stripe-python returns: a StripeObject, not a dict
+        return_value=stripe.Event.construct_from(
+            deepcopy(FAKE_EVENT_TRANSFER_CREATED), "sk_test_foo"
+        ),
         autospec=True,
     )
     def test_webhook_retrieve_event_pass(
@@ -161,6 +189,75 @@ class TestWebhookEventTrigger(CreateAccountMixin, TestCase):
             api_key=djstripe_settings.STRIPE_SECRET_KEY,
             stripe_version=FAKE_EVENT_TRANSFER_CREATED["api_version"],
             id=FAKE_EVENT_TRANSFER_CREATED["id"],
+        )
+
+    def test_webhook_retrieve_event_changed_livemode_fail(self):
+        posted_event = deepcopy(FAKE_EVENT_TRANSFER_CREATED)
+        posted_event["livemode"] = not posted_event["livemode"]
+        retrieved_event = stripe.Event.construct_from(
+            deepcopy(FAKE_EVENT_TRANSFER_CREATED), "sk_test_foo"
+        )
+
+        with (
+            patch("stripe.Event.retrieve", return_value=retrieved_event),
+            patch.object(Event, "process", return_value=None) as process_mock,
+        ):
+            response = self._send_event(
+                posted_event, validation_method="retrieve_event"
+            )
+
+        self.assertEqual(response.status_code, 400)
+        process_mock.assert_not_called()
+        self.assertFalse(Event.objects.filter(id=posted_event["id"]).exists())
+
+    def test_webhook_retrieve_event_changed_account_fail(self):
+        for remote_account, posted_account in (
+            (None, "acct_other"),
+            ("acct_original", None),
+            ("acct_original", "acct_other"),
+        ):
+            with self.subTest(remote=remote_account, posted=posted_account):
+                remote_event = deepcopy(FAKE_EVENT_TRANSFER_CREATED)
+                posted_event = deepcopy(FAKE_EVENT_TRANSFER_CREATED)
+                if remote_account is not None:
+                    remote_event["account"] = remote_account
+                if posted_account is not None:
+                    posted_event["account"] = posted_account
+                retrieved_event = stripe.Event.construct_from(
+                    remote_event, "sk_test_foo"
+                )
+
+                with (
+                    patch("stripe.Event.retrieve", return_value=retrieved_event),
+                    patch.object(Event, "process", return_value=None) as process_mock,
+                ):
+                    response = self._send_event(
+                        posted_event, validation_method="retrieve_event"
+                    )
+
+                self.assertEqual(response.status_code, 400)
+                process_mock.assert_not_called()
+                self.assertFalse(Event.objects.filter(id=posted_event["id"]).exists())
+
+    def test_webhook_retrieve_event_matching_account_pass(self):
+        posted_event = deepcopy(FAKE_EVENT_TRANSFER_CREATED)
+        posted_event["account"] = "acct_original"
+        retrieved_event = stripe.Event.construct_from(
+            deepcopy(posted_event), "sk_test_foo"
+        )
+
+        # Isolate validation and dispatch from downstream account syncing.
+        with (
+            patch("stripe.Event.retrieve", return_value=retrieved_event),
+            patch.object(Event, "process", return_value=None) as process_mock,
+        ):
+            response = self._send_event(
+                posted_event, validation_method="retrieve_event"
+            )
+
+        self.assertEqual(response.status_code, 200)
+        process_mock.assert_called_once_with(
+            posted_event, api_key=djstripe_settings.STRIPE_SECRET_KEY
         )
 
     @override_settings(
