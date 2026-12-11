@@ -7,6 +7,8 @@ import warnings
 import pytest
 from django.contrib.admin import site
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from djstripe import models
 from djstripe.admin.actions import CustomActionMixin
@@ -103,3 +105,70 @@ def test_get_actions_honours_action_location(model_admin, admin_request):
     assert list(offered[ActionLocation.CHANGE_LIST]) == list(
         model_admin.get_actions(admin_request)
     )
+
+
+def _create_customer(index):
+    return models.Customer.objects.create(
+        id=f"cus_admin_{index}",
+        subscriber=get_user_model().objects.create(username=f"admin_{index}"),
+    )
+
+
+CUSTOMER_CHANGELIST_FACTORIES = [
+    pytest.param(
+        models.Charge,
+        lambda i: models.Charge.objects.create(
+            id=f"ch_admin_{i}", customer=_create_customer(i), amount=1, currency="usd"
+        ),
+        id="Charge",
+    ),
+    pytest.param(
+        models.Invoice,
+        lambda i: models.Invoice.objects.create(
+            id=f"in_admin_{i}", customer=_create_customer(i)
+        ),
+        id="Invoice",
+    ),
+    pytest.param(
+        models.PaymentIntent,
+        lambda i: models.PaymentIntent.objects.create(
+            id=f"pi_admin_{i}", customer=_create_customer(i)
+        ),
+        id="PaymentIntent",
+    ),
+    pytest.param(
+        models.SetupIntent,
+        lambda i: models.SetupIntent.objects.create(
+            id=f"seti_admin_{i}", customer=_create_customer(i)
+        ),
+        id="SetupIntent",
+    ),
+    pytest.param(
+        models.Subscription,
+        lambda i: models.Subscription.objects.create(
+            id=f"sub_admin_{i}", customer=_create_customer(i)
+        ),
+        id="Subscription",
+    ),
+]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("model, create", CUSTOMER_CHANGELIST_FACTORIES)
+def test_change_list_does_not_query_subscriber_per_row(
+    model, create, admin_request, django_assert_num_queries
+):
+    model_admin = site._registry[model]
+
+    def render_change_list():
+        change_list = model_admin.get_changelist_instance(admin_request)
+        return [str(obj.customer) for obj in change_list.result_list]
+
+    create(0)
+    with CaptureQueriesContext(connection) as single_row:
+        assert len(render_change_list()) == 1
+
+    for i in range(1, 6):
+        create(i)
+    with django_assert_num_queries(len(single_row)):
+        assert len(render_change_list()) == 6
