@@ -220,6 +220,7 @@ class ChargeAdmin(StripeModelAdmin):
             .select_related(
                 "balance_transaction",
                 "customer",
+                "customer__subscriber",
                 "invoice",
                 "payment_method",
                 "payment_method__customer",
@@ -307,7 +308,11 @@ class PaymentIntentAdmin(StripeModelAdmin):
     list_display = ("customer", "on_behalf_of")
 
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related("customer", "on_behalf_of")
+        return (
+            super()
+            .get_queryset(request)
+            .select_related("customer", "customer__subscriber", "on_behalf_of")
+        )
 
 
 @admin.register(models.Payout)
@@ -338,6 +343,13 @@ class PayoutAdmin(StripeModelAdmin):
 @admin.register(models.SetupIntent)
 class SetupIntentAdmin(StripeModelAdmin):
     list_display = ("customer", "on_behalf_of")
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .select_related("customer", "customer__subscriber", "on_behalf_of")
+        )
 
 
 @admin.register(models.Session)
@@ -374,7 +386,7 @@ class InvoiceAdmin(StripeModelAdmin):
         return (
             super()
             .get_queryset(request)
-            .select_related("customer")
+            .select_related("customer", "customer__subscriber")
             .prefetch_related("default_tax_rates")
         )
 
@@ -503,6 +515,13 @@ class SubscriptionAdmin(StripeModelAdmin):
 
     inlines = (SubscriptionItemInline, SubscriptionScheduleInline, LineItemInline)
     actions = (*StripeModelAdmin.actions, "_cancel")
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .select_related("customer", "customer__subscriber")
+        )
 
     @admin.action(description="Cancel selected subscriptions")
     def _cancel(self, request, queryset):
