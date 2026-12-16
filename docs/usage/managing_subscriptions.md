@@ -40,7 +40,7 @@ ends, call `subscription.update(cancel_at_period_end=False)`.
 ## Measuring churn
 
 Pass a period to `Subscription.objects.churn()` to get the share of the
-subscriptions running at `start` that ended before `end`:
+subscriptions running just before `start` that ended before `end`:
 
 ```python
 from datetime import UTC, datetime
@@ -50,9 +50,9 @@ Subscription.objects.filter(livemode=True).churn(
 )
 ```
 
-If 50 subscriptions were running on 1 March and 2 of them ended in March, the
-result is `Decimal("0.04")`. Subscriptions that started in March, or were in a
-trial on 1 March, are in neither number. A subscription set to cancel at the end
+If 50 subscriptions were running when March began and 2 of them ended in March,
+the result is `Decimal("0.04")`. Subscriptions that started in March, or were
+still in a trial when it began, are in neither number. A subscription set to cancel at the end
 of its period counts when it ends, not when the customer asks.
 
 This counts subscriptions, not customers: a customer who ends one subscription

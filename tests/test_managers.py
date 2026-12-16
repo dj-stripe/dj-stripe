@@ -6,13 +6,16 @@ import datetime
 import decimal
 from copy import deepcopy
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.db import models
 from django.test import TestCase
 
 from djstripe.models import (
     Charge,
     Customer,
+    Invoice,
     Price,
     Subscription,
     SubscriptionItem,
@@ -346,6 +349,48 @@ class SubscriptionPeriodChurnTest(TestCase):
             decimal.Decimal(1) / decimal.Decimal(3),
         )
         self.assertEqual(self._churn(end=self.APRIL.astimezone(new_york)), 0)
+
+    def test_boundaries_keep_fractions_of_a_second(self):
+        self._add_base()
+        self._subscribe("ended", ended_at=_unix(2026, 3, 1))
+        # It ended half a second before the period, so it is not in the base.
+        self.assertEqual(self._churn(self.MARCH.replace(microsecond=500_000)), 0)
+
+    def test_repeated_hour_when_clocks_go_back(self):
+        # 01:30 happens twice in New York on 1 November 2026: at 05:30 and 06:30 UTC.
+        first = datetime.datetime(
+            2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/New_York")
+        )
+        second = first.replace(fold=1)
+        self._add_base()
+        self._subscribe("ended", ended_at=_unix(2026, 11, 1, 6))
+        self.assertEqual(
+            self._churn(first, second), decimal.Decimal(1) / decimal.Decimal(3)
+        )
+        with self.assertRaises(ValueError):
+            self._churn(second, first)
+
+    def test_joined_rows_count_once(self):
+        self._add_base()
+        ended = self._subscribe("ended", ended_at=_unix(2026, 3, 20))
+        for name in ("a", "b", "c"):
+            Invoice.objects.create(
+                id=f"in_{name}", livemode=False, customer=ended.customer
+            )
+        subscriptions = Subscription.objects.filter(
+            models.Q(customer__invoices__isnull=True)
+            | models.Q(customer__invoices__isnull=False)
+        )
+        self.assertEqual(subscriptions.count(), 5)
+        self.assertEqual(
+            subscriptions.churn(self.MARCH, self.APRIL),
+            decimal.Decimal(1) / decimal.Decimal(3),
+        )
+
+    def test_uses_one_query(self):
+        self._add_base()
+        with self.assertNumQueries(1):
+            self._churn()
 
     def test_rejects_invalid_periods(self):
         naive = datetime.datetime(2026, 3, 1)
