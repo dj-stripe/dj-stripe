@@ -37,6 +37,32 @@ Subscriptions scheduled this way are returned by
 `Subscription.objects.scheduled_for_cancellation()`. To undo before the period
 ends, call `subscription.update(cancel_at_period_end=False)`.
 
+## Measuring churn
+
+Pass a period to `Subscription.objects.churn()` to get the share of the
+subscriptions running at `start` that ended before `end`:
+
+```python
+from datetime import UTC, datetime
+
+Subscription.objects.filter(livemode=True).churn(
+    datetime(2026, 3, 1, tzinfo=UTC), datetime(2026, 4, 1, tzinfo=UTC)
+)
+```
+
+If 50 subscriptions were running on 1 March and 2 of them ended in March, the
+result is `Decimal("0.04")`. Subscriptions that started in March, or were in a
+trial on 1 March, are in neither number. A subscription set to cancel at the end
+of its period counts when it ends, not when the customer asks.
+
+This counts subscriptions, not customers: a customer who ends one subscription
+and starts another still counts as one ended. The Stripe Dashboard shows a
+different figure, because it counts subscribers and adds new ones to the
+denominator.
+
+To leave out statuses such as `paused` or `unpaid`, or to look at one product,
+filter first: `Subscription.objects.for_product(product).churn(start, end)`.
+
 ## Extending
 
 [`Subscription.extend(delta)`][djstripe.models.billing.Subscription.extend] pushes

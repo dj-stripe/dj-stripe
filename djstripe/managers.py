@@ -29,6 +29,13 @@ def _month_unix_range(year, month):
     return int(start.timestamp()), int(end.timestamp())
 
 
+def _is_unset(key):
+    """Match rows where a ``stripe_data`` key is either null or missing."""
+    return models.Q(**{f"stripe_data__{key}": None}) | models.Q(
+        **{f"stripe_data__{key}__isnull": True}
+    )
+
+
 class StripeModelManager(models.Manager):
     """Manager used in StripeModel."""
 
@@ -115,6 +122,58 @@ class SubscriptionQuerySet(models.QuerySet):
             stripe_data__trial_end__gte=int(now.timestamp()),
         )
 
+    def churn(self, start=None, end=None):
+        """Return the share of Subscriptions that ended during a period.
+
+        ``start`` and ``end`` are aware datetimes; the period is half-open
+        (``start <= dt < end``). Of the Subscriptions already running when the
+        period starts, this is the fraction whose ``ended_at`` falls within it.
+
+        -   A cancellation counts when the Subscription ends, not when it is
+            requested (``canceled_at``).
+        -   Subscriptions that start during the period, are in a trial when it
+            starts, or never got past their first payment (``incomplete``,
+            ``incomplete_expired``) are left out.
+        -   ``past_due``, ``unpaid`` and ``paused`` Subscriptions have not ended,
+            so they count as retained.
+
+        Returns 0 if no Subscription was running at ``start``.
+
+        Without arguments, return the number of canceled Subscriptions divided by
+        the number of active ones, over all time. That is not a rate for any
+        period and can exceed 1.
+        """
+        if start is None and end is None:
+            total = self.active().count()
+            ended = self.canceled().count()
+        else:
+            if start is None or end is None:
+                raise ValueError("churn() needs both start and end, or neither.")
+            if timezone.is_naive(start) or timezone.is_naive(end):
+                raise ValueError("start and end must be timezone-aware.")
+            if start >= end:
+                raise ValueError("start must be before end.")
+
+            start, end = int(start.timestamp()), int(end.timestamp())
+            running = self.exclude(
+                stripe_data__status__in=("incomplete", "incomplete_expired")
+            ).filter(
+                _is_unset("ended_at") | models.Q(stripe_data__ended_at__gte=start),
+                _is_unset("trial_end")
+                | models.Q(stripe_data__trial_end__lt=start)
+                | models.Q(stripe_data__trial_start__gte=start),
+                stripe_data__start_date__lt=start,
+            )
+            total = running.count()
+            # Keep the lower bound: on PostgreSQL a JSON null sorts below numbers.
+            ended = running.filter(
+                stripe_data__ended_at__gte=start, stripe_data__ended_at__lt=end
+            ).count()
+
+        if total == 0:
+            return decimal.Decimal(0)
+        return decimal.Decimal(ended) / decimal.Decimal(total)
+
 
 class SubscriptionManager(
     models.Manager.from_queryset(SubscriptionQuerySet)  # type: ignore[misc]
@@ -149,13 +208,6 @@ class SubscriptionManager(
             .order_by()
             .annotate(count=models.Count("stripe_data__plan__id"))
         )
-
-    def churn(self):
-        canceled = self.canceled().count()
-        active = self.active().count()
-        if active == 0:
-            return decimal.Decimal(0)
-        return decimal.Decimal(str(canceled)) / decimal.Decimal(str(active))
 
 
 class TransferManager(models.Manager):
