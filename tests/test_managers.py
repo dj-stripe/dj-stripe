@@ -6,13 +6,16 @@ import datetime
 import decimal
 from copy import deepcopy
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
+from django.db import models
 from django.test import TestCase
 
 from djstripe.models import (
     Charge,
     Customer,
+    Invoice,
     Price,
     Subscription,
     SubscriptionItem,
@@ -198,6 +201,211 @@ class SubscriptionManagerTest(CreateAccountMixin, TestCase):
         self.assertFalse(
             subscriptions.period_current(at=now + datetime.timedelta(days=8)).exists()
         )
+
+
+class SubscriptionPeriodChurnTest(TestCase):
+    """``churn(start, end)``. Expected values are worked out by hand per case."""
+
+    FEB = datetime.datetime(2026, 2, 1, tzinfo=datetime.UTC)
+    MARCH = datetime.datetime(2026, 3, 1, tzinfo=datetime.UTC)
+    APRIL = datetime.datetime(2026, 4, 1, tzinfo=datetime.UTC)
+    MAY = datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC)
+
+    def _subscribe(self, name, *, start=(2026, 1, 10), customer=None, **data):
+        customer = customer or Customer.objects.create(id=f"cus_{name}", livemode=False)
+        return _make_subscription(
+            id=f"sub_{name}",
+            customer=customer,
+            plan=None,
+            status=data.pop("status", "canceled" if data.get("ended_at") else "active"),
+            start_date=_unix(*start),
+            **data,
+        )
+
+    def _churn(self, start=MARCH, end=APRIL):
+        return Subscription.objects.churn(start, end)
+
+    def _add_base(self):
+        """Two subscriptions running throughout, one of each ``ended_at`` shape."""
+        self._subscribe("null", ended_at=None, trial_start=None, trial_end=None)
+        self._subscribe("missing")
+
+    def test_opening_base_is_the_denominator(self):
+        self._add_base()
+        self.assertEqual(self._churn(), 0)
+        self._subscribe("ended", ended_at=_unix(2026, 3, 20))
+        self._subscribe("ended_2", ended_at=_unix(2026, 3, 21))
+        # 2 of the 4 running on 1 March. The all-time figure is 2 / 2.
+        self.assertEqual(self._churn(), decimal.Decimal("0.5"))
+        self.assertEqual(Subscription.objects.churn(), 1)
+
+    def test_left_out_of_the_base(self):
+        self._add_base()
+        trial = {"trial_start": _unix(2026, 2, 20), "trial_end": _unix(2026, 3, 6)}
+        feb, march = (2026, 2, 20), _unix(2026, 3, 15)
+        cases = {
+            "inside": {"start": (2026, 3, 5), "ended_at": march},
+            "from_start": {"start": (2026, 3, 1), "ended_at": march},
+            "ended_before": {"ended_at": _unix(2026, 2, 28, 23, 59, 59)},
+            "trial_lapsed": {"start": feb, "ended_at": trial["trial_end"], **trial},
+            "trial_converted": {"start": feb, "ended_at": march, **trial},
+            "trial_converts_at_start": {
+                "start": feb,
+                "ended_at": march,
+                "trial_start": _unix(*feb),
+                "trial_end": _unix(2026, 3, 1),
+            },
+            "incomplete": {"start": (2026, 2, 28), "status": "incomplete"},
+            "incomplete_expired": {
+                "start": (2026, 2, 28, 12),
+                "status": "incomplete_expired",
+                "ended_at": _unix(2026, 3, 1, 11),
+            },
+        }
+        self._subscribe("ended", ended_at=march)
+        for name, data in cases.items():
+            with self.subTest(name):
+                subscription = self._subscribe(name, **data)
+                churn = self._churn()
+                subscription.delete()
+                self.assertEqual(churn, decimal.Decimal(1) / decimal.Decimal(3))
+
+    def test_kept_in_the_base(self):
+        self._subscribe("ended", ended_at=_unix(2026, 3, 15))
+        cases = {
+            "trial_over": {
+                "trial_start": _unix(2026, 1, 10),
+                "trial_end": _unix(2026, 1, 24),
+            },
+            # Subscription.extend() puts a paying subscription back in a trial.
+            "trial_later": {
+                "status": "trialing",
+                "trial_start": _unix(2026, 3, 10),
+                "trial_end": _unix(2026, 4, 10),
+            },
+            "past_due": {"status": "past_due"},
+            "unpaid": {"status": "unpaid"},
+            "paused": {"status": "paused"},
+        }
+        for name, data in cases.items():
+            with self.subTest(name):
+                subscription = self._subscribe(name, **data)
+                churn = self._churn()
+                subscription.delete()
+                self.assertEqual(churn, decimal.Decimal("0.5"))
+
+    def test_cancellation_counts_when_the_subscription_ends(self):
+        self._subscribe(
+            "requested", canceled_at=_unix(2026, 3, 10), cancel_at_period_end=True
+        )
+        self._subscribe(
+            "april", canceled_at=_unix(2026, 3, 25), ended_at=_unix(2026, 4, 10)
+        )
+        self.assertEqual(self._churn(), 0)
+        self.assertEqual(self._churn(self.APRIL, self.MAY), decimal.Decimal("0.5"))
+
+    def test_boundary_endings_count_once_across_adjacent_periods(self):
+        self._add_base()
+        self._subscribe("at_start", ended_at=_unix(2026, 3, 1))
+        self._subscribe("at_end", ended_at=_unix(2026, 4, 1))
+        self.assertEqual(self._churn(self.FEB, self.MARCH), 0)
+        self.assertEqual(self._churn(), decimal.Decimal("0.25"))
+        self.assertEqual(
+            self._churn(self.APRIL, self.MAY), decimal.Decimal(1) / decimal.Decimal(3)
+        )
+
+    def test_counts_subscriptions_not_customers(self):
+        customer = Customer.objects.create(id="cus_two", livemode=False)
+        self._subscribe("first", customer=customer)
+        self._subscribe("second", customer=customer, ended_at=_unix(2026, 3, 20))
+        # Coming back on a new subscription does not undo the one that ended.
+        self._subscribe("again", customer=customer, start=(2026, 3, 25))
+        self.assertEqual(self._churn(), decimal.Decimal("0.5"))
+
+    def test_empty_base(self):
+        self.assertEqual(self._churn(), 0)
+        self._subscribe("inside", start=(2026, 3, 5), ended_at=_unix(2026, 3, 25))
+        self.assertEqual(self._churn(), 0)
+
+    def test_composes_with_filters(self):
+        self._add_base()
+        self._subscribe("ended", ended_at=_unix(2026, 3, 20))
+        self._subscribe("paused", status="paused")
+        subscriptions = Subscription.objects.exclude(stripe_data__status="paused")
+        self.assertEqual(self._churn(), decimal.Decimal("0.25"))
+        self.assertEqual(
+            subscriptions.churn(self.MARCH, self.APRIL),
+            decimal.Decimal(1) / decimal.Decimal(3),
+        )
+
+    def test_boundaries_are_instants(self):
+        self._add_base()
+        # 1 April 02:00 UTC is still 31 March in New York (UTC-4).
+        self._subscribe("ended", ended_at=_unix(2026, 4, 1, 2))
+        new_york = datetime.timezone(datetime.timedelta(hours=-4))
+        self.assertEqual(self._churn(), 0)
+        self.assertEqual(
+            self._churn(end=self.APRIL.replace(tzinfo=new_york)),
+            decimal.Decimal(1) / decimal.Decimal(3),
+        )
+        self.assertEqual(self._churn(end=self.APRIL.astimezone(new_york)), 0)
+
+    def test_boundaries_keep_fractions_of_a_second(self):
+        self._add_base()
+        self._subscribe("ended", ended_at=_unix(2026, 3, 1))
+        # It ended half a second before the period, so it is not in the base.
+        self.assertEqual(self._churn(self.MARCH.replace(microsecond=500_000)), 0)
+
+    def test_repeated_hour_when_clocks_go_back(self):
+        # 01:30 happens twice in New York on 1 November 2026: at 05:30 and 06:30 UTC.
+        first = datetime.datetime(
+            2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/New_York")
+        )
+        second = first.replace(fold=1)
+        self._add_base()
+        self._subscribe("ended", ended_at=_unix(2026, 11, 1, 6))
+        self.assertEqual(
+            self._churn(first, second), decimal.Decimal(1) / decimal.Decimal(3)
+        )
+        with self.assertRaises(ValueError):
+            self._churn(second, first)
+
+    def test_joined_rows_count_once(self):
+        self._add_base()
+        ended = self._subscribe("ended", ended_at=_unix(2026, 3, 20))
+        for name in ("a", "b", "c"):
+            Invoice.objects.create(
+                id=f"in_{name}", livemode=False, customer=ended.customer
+            )
+        subscriptions = Subscription.objects.filter(
+            models.Q(customer__invoices__isnull=True)
+            | models.Q(customer__invoices__isnull=False)
+        )
+        self.assertEqual(subscriptions.count(), 5)
+        self.assertEqual(
+            subscriptions.churn(self.MARCH, self.APRIL),
+            decimal.Decimal(1) / decimal.Decimal(3),
+        )
+        # Over all time: one canceled and two active Subscriptions.
+        self.assertEqual(subscriptions.churn(), decimal.Decimal("0.5"))
+
+    def test_uses_one_query(self):
+        self._add_base()
+        with self.assertNumQueries(1):
+            self._churn()
+
+    def test_rejects_invalid_periods(self):
+        naive = datetime.datetime(2026, 3, 1)
+        for start, end in (
+            (self.MARCH, None),
+            (None, self.APRIL),
+            (naive, self.APRIL),
+            (self.FEB, naive),
+            (self.APRIL, self.MARCH),
+            (self.MARCH, self.MARCH),
+        ):
+            with self.subTest(start=start, end=end), self.assertRaises(ValueError):
+                self._churn(start, end)
 
 
 class TransferManagerTest(TestCase):
