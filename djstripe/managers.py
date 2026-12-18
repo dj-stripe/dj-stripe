@@ -144,8 +144,16 @@ class SubscriptionQuerySet(models.QuerySet):
         period and can exceed 1.
         """
         if start is None and end is None:
-            total = self.active().count()
-            ended = self.canceled().count()
+            # Distinct, because the caller may have filtered on a to-many relation.
+            counts = self.aggregate(
+                total=models.Count(
+                    "pk", distinct=True, filter=models.Q(stripe_data__status="active")
+                ),
+                ended=models.Count(
+                    "pk", distinct=True, filter=models.Q(stripe_data__status="canceled")
+                ),
+            )
+            total, ended = counts["total"], counts["ended"]
         else:
             if start is None or end is None:
                 raise ValueError("churn() needs both start and end, or neither.")

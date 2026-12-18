@@ -386,6 +386,8 @@ class SubscriptionPeriodChurnTest(TestCase):
             subscriptions.churn(self.MARCH, self.APRIL),
             decimal.Decimal(1) / decimal.Decimal(3),
         )
+        # Over all time: one canceled and two active Subscriptions.
+        self.assertEqual(subscriptions.churn(), decimal.Decimal("0.5"))
 
     def test_uses_one_query(self):
         self._add_base()
