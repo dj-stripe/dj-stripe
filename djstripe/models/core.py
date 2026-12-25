@@ -24,7 +24,7 @@ from ..fields import (
 from ..managers import ChargeManager
 from ..settings import djstripe_settings
 from ..signals import WEBHOOK_SIGNALS
-from ..utils import get_friendly_currency_amount, get_id_from_stripe_data
+from ..utils import get_friendly_stripe_amount, get_id_from_stripe_data
 from .base import IdempotencyKey, StripeModel, logger
 
 
@@ -75,7 +75,7 @@ class BalanceTransaction(StripeModel):
         return self.stripe_data.get("status")
 
     def __str__(self):
-        amount = get_friendly_currency_amount(self.amount / 100, self.currency)
+        amount = get_friendly_stripe_amount(self.amount, self.currency)
         status = self.stripe_data.get("status", "unknown")
         if hasattr(enums.BalanceTransactionStatus, "humanize"):
             status = enums.BalanceTransactionStatus.humanize(status)
@@ -257,7 +257,9 @@ class Charge(StripeModel):
         return self.stripe_data.get("transfer_group")
 
     def __str__(self):
-        amount = get_friendly_currency_amount(self.amount, self.currency)
+        # StripeDecimalCurrencyAmountField divides Stripe's amount by 100 whatever the
+        # currency, so undo that to get back to the currency's smallest unit.
+        amount = get_friendly_stripe_amount(self.amount * 100, self.currency)
         return f"{amount} ({self.human_readable_status})"
 
     @property
@@ -1125,7 +1127,7 @@ class Dispute(StripeModel):
         amount = self.stripe_data.get("amount")
         if amount is None or not self.currency:
             return f"Dispute ({status})"
-        friendly_amount = get_friendly_currency_amount(amount / 100, self.currency)
+        friendly_amount = get_friendly_stripe_amount(amount, self.currency)
         return f"{friendly_amount} ({status})"
 
     @property
@@ -1757,21 +1759,20 @@ class Price(StripeModel):
     @property
     def human_readable_price(self):
         if self.billing_scheme == "per_unit":
-            unit_amount = (self.unit_amount or 0) / 100
-            amount = get_friendly_currency_amount(unit_amount, self.currency)
+            amount = get_friendly_stripe_amount(self.unit_amount or 0, self.currency)
         elif self.tiers:
             # tiered billing scheme
             tier_1 = self.tiers[0]
-            formatted_unit_amount_tier_1 = get_friendly_currency_amount(
-                (tier_1.get("unit_amount") or 0) / 100, self.currency
+            formatted_unit_amount_tier_1 = get_friendly_stripe_amount(
+                tier_1.get("unit_amount") or 0, self.currency
             )
             amount = f"Starts at {formatted_unit_amount_tier_1} per unit"
 
             # stripe shows flat fee even if it is set to 0.00
             flat_amount_tier_1 = tier_1.get("flat_amount")
             if flat_amount_tier_1 is not None:
-                formatted_flat_amount_tier_1 = get_friendly_currency_amount(
-                    flat_amount_tier_1 / 100, self.currency
+                formatted_flat_amount_tier_1 = get_friendly_stripe_amount(
+                    flat_amount_tier_1, self.currency
                 )
                 amount = f"{amount} + {formatted_flat_amount_tier_1}"
         else:

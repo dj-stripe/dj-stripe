@@ -8,13 +8,16 @@ from decimal import Decimal
 from unittest import skipIf
 from unittest.mock import patch
 
+from django.contrib.humanize.templatetags.humanize import intcomma
 from django.test import TestCase
 from django.test.utils import override_settings
+from django.utils import translation
 
 from djstripe.settings import djstripe_settings
 from djstripe.utils import (
     convert_tstamp,
     get_friendly_currency_amount,
+    get_friendly_stripe_amount,
     get_supported_currency_choices,
     get_timezone_utc,
 )
@@ -84,3 +87,27 @@ class TestUtils(TestCase):
         self.assertEqual(
             get_friendly_currency_amount(Decimal("9.99"), "eur"), "€9.99 EUR"
         )
+
+    def test_get_friendly_currency_amount_zero_decimal(self):
+        for currency in djstripe_settings.ZERO_DECIMAL_CURRENCIES:
+            with self.subTest(currency=currency):
+                self.assertEqual(
+                    get_friendly_currency_amount(Decimal(1500), currency),
+                    f"1,500 {currency.upper()}",
+                )
+        self.assertEqual(get_friendly_currency_amount(0, "JPY"), "0 JPY")
+
+    def test_get_friendly_currency_amount_localized(self):
+        with translation.override("de"):
+            self.assertEqual(get_friendly_currency_amount(1500, "jpy"), "1.500 JPY")
+            # Whether intcomma() localizes decimal strings depends on Django's version.
+            self.assertEqual(
+                get_friendly_currency_amount(1500, "usd"),
+                f"${intcomma('1500.00')} USD",
+            )
+
+    def test_get_friendly_stripe_amount(self):
+        self.assertEqual(get_friendly_stripe_amount(150050, "usd"), "$1,500.50 USD")
+        self.assertEqual(get_friendly_stripe_amount(150050, "USD"), "$1,500.50 USD")
+        self.assertEqual(get_friendly_stripe_amount(1500, "jpy"), "1,500 JPY")
+        self.assertEqual(get_friendly_stripe_amount(1500, "JPY"), "1,500 JPY")

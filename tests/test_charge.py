@@ -87,6 +87,26 @@ class ChargeTest(CreateAccountMixin, AssertStripeFksMixin, TestCase):
         charge.status = ChargeStatus.pending
         self.assertEqual(str(charge), "$50.00 USD (Pending)")
 
+    def test___str___synced_amount(self):
+        for currency, expected in (
+            ("usd", "$15.01 USD (Succeeded)"),
+            ("jpy", "1,501 JPY (Succeeded)"),
+        ):
+            with self.subTest(currency=currency):
+                fake_charge = deepcopy(FAKE_CHARGE)
+                fake_charge.update({"amount": 1501, "currency": currency})
+
+                with (
+                    self._patch_default_account(),
+                    mock_stripe_world(Charge=fake_charge),
+                ):
+                    charge = Charge.sync_from_stripe_data(fake_charge)
+
+                charge.refresh_from_db()
+                self.assertEqual(str(charge), expected)
+                # Only the display depends on the currency, not the stored amount.
+                self.assertEqual(charge.amount, Decimal("15.01"))
+
     def test_capture_charge(self):
         fake_charge_no_invoice = deepcopy(FAKE_CHARGE)
         fake_charge_no_invoice.update({"invoice": None})

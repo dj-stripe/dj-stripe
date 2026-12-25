@@ -64,6 +64,18 @@ class InvoiceTest(CreateAccountMixin, AssertStripeFksMixin, TestCase):
 
         self.assert_fks(invoice)
 
+    def test___str___zero_decimal_currency(self):
+        invoice = Invoice(
+            id="in_test",
+            stripe_data={
+                "number": "JPY-0001",
+                "amount_paid": 2000,
+                "currency": "jpy",
+                "status": "paid",
+            },
+        )
+        self.assertEqual(str(invoice), "Invoice #JPY-0001 for 2,000 JPY (paid)")
+
     def test_sync_from_stripe_data_default_payment_method(self):
         fake_invoice = deepcopy(FAKE_INVOICE)
         fake_invoice["default_payment_method"] = deepcopy(FAKE_CARD_AS_PAYMENT_METHOD)

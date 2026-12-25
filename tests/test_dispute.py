@@ -73,6 +73,11 @@ class TestDispute(CreateAccountMixin, TestCase):
         dispute = Dispute.sync_from_stripe_data(FAKE_DISPUTE_I)
         self.assertEqual(str(dispute), "$10.00 USD (Needs response)")
 
+        dispute = Dispute.sync_from_stripe_data(
+            {**deepcopy(FAKE_DISPUTE_I), "currency": "jpy"}
+        )
+        self.assertEqual(str(dispute), "1,000 JPY (Needs response)")
+
     @patch(
         "stripe.PaymentMethod.retrieve",
         return_value=deepcopy(FAKE_CARD_AS_PAYMENT_METHOD),

@@ -43,6 +43,12 @@ class TestBalanceTransactionStr(CreateAccountMixin):
             f" ({BalanceTransactionStatus.humanize(modified_balance_transaction['status'])})"
         )
 
+    def test___str___zero_decimal_currency(self):
+        balance_transaction = models.BalanceTransaction.sync_from_stripe_data(
+            {**deepcopy(FAKE_BALANCE_TRANSACTION), "currency": "jpy"}
+        )
+        assert str(balance_transaction) == "2,000 JPY (Pending)"
+
 
 class TestBalanceTransactionSourceClass(CreateAccountMixin):
     @pytest.mark.parametrize("transaction_type", ["card", "payout", "refund"])
