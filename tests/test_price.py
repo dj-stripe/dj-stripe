@@ -222,6 +222,9 @@ class TestHumanReadablePrice(CreateAccountMixin):
         FAKE_PRICE_TIER_0_AMOUNT["unit_amount_decimal"] = 0
         return FAKE_PRICE_TIER_0_AMOUNT
 
+    def get_fake_price_jpy(fake_price):
+        return {**deepcopy(fake_price), "currency": "jpy"}
+
     @pytest.mark.parametrize(
         "fake_price_data, expected_str",
         [
@@ -241,6 +244,12 @@ class TestHumanReadablePrice(CreateAccountMixin):
                 "Starts at $10.00 USD per unit/month",
             ),
             (deepcopy(FAKE_PRICE_METERED), "$2.00 USD/month"),
+            (get_fake_price_jpy(FAKE_PRICE), "2,000 JPY/month"),
+            (get_fake_price_jpy(FAKE_PRICE_ONETIME), "2,000 JPY (one time)"),
+            (
+                get_fake_price_jpy(FAKE_PRICE_TIER),
+                "Starts at 1,000 JPY per unit + 4,900 JPY/month",
+            ),
         ],
     )
     def test_human_readable(self, fake_price_data, expected_str, monkeypatch):

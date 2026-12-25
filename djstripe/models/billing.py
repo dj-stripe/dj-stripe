@@ -17,7 +17,12 @@ from ..fields import (
 )
 from ..managers import SubscriptionManager
 from ..settings import djstripe_settings
-from ..utils import QuerySetMock, convert_tstamp, get_friendly_currency_amount
+from ..utils import (
+    QuerySetMock,
+    convert_tstamp,
+    get_friendly_currency_amount,
+    get_friendly_stripe_amount,
+)
 from .base import StripeModel
 
 logger = logging.getLogger(__name__)
@@ -1721,7 +1726,7 @@ class ShippingRate(StripeModel):
         currency = fixed_amount.get("currency")
 
         if amount_value is not None and currency:
-            amount = get_friendly_currency_amount(amount_value / 100, currency)
+            amount = get_friendly_stripe_amount(amount_value, currency)
         else:
             amount = "N/A"
 

@@ -66,3 +66,13 @@ class ShippingRateTest(CreateAccountMixin, AssertStripeFksMixin, TestCase):
             "Test Shipping Code with no Tax Code - $1.25 USD (Active)",
             str(shipping_rate),
         )
+
+    def test___str___zero_decimal_currency(self):
+        fake_shipping_rate = deepcopy(FAKE_SHIPPING_RATE)
+        fake_shipping_rate["fixed_amount"] = {"amount": 1250, "currency": "jpy"}
+        shipping_rate = ShippingRate.sync_from_stripe_data(fake_shipping_rate)
+
+        self.assertEqual(
+            "Test Shipping Code with no Tax Code - 1,250 JPY (Active)",
+            str(shipping_rate),
+        )

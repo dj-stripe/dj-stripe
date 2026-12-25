@@ -73,6 +73,12 @@ class TestTransferStr:
         else:
             assert str(transfer) == "$100.00 USD"
 
+    def test___str___zero_decimal_currency(self):
+        transfer = Transfer(
+            id="tr_test", stripe_data={"amount": 500, "currency": "jpy"}
+        )
+        assert str(transfer) == "500 JPY"
+
 
 class TestTransfer(AssertStripeFksMixin, TestCase):
     @patch.object(Transfer, "_attach_objects_post_save_hook")

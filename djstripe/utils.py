@@ -61,11 +61,36 @@ def convert_tstamp(response) -> datetime.datetime | None:
 CURRENCY_SIGILS = {"CAD": "$", "EUR": "€", "GBP": "£", "USD": "$"}
 
 
+def is_zero_decimal_currency(currency: str) -> bool:
+    """
+    Whether Stripe expresses amounts in this currency in whole units (eg. JPY)
+    rather than in hundredths (eg. USD cents).
+    """
+    return currency.lower() in djstripe_settings.ZERO_DECIMAL_CURRENCIES
+
+
 def get_friendly_currency_amount(amount, currency: str) -> str:
+    """
+    Format an amount in the currency's main unit (eg. dollars or yen) for display.
+
+    Zero-decimal currencies are shown without decimals. For the integer amounts
+    returned by the Stripe API, use `get_friendly_stripe_amount()` instead.
+    """
+    decimals = 0 if is_zero_decimal_currency(currency) else 2
     currency = currency.upper()
     sigil = CURRENCY_SIGILS.get(currency, "")
-    amount_two_decimals = f"{amount:.2f}"
-    return f"{sigil}{intcomma(amount_two_decimals)} {currency}"
+    formatted_amount = intcomma(f"{amount:.{decimals}f}")
+    return f"{sigil}{formatted_amount} {currency}"
+
+
+def get_friendly_stripe_amount(amount, currency: str) -> str:
+    """
+    Format an amount in the currency's smallest unit, as used by the Stripe API
+    (eg. cents for USD, but whole yen for JPY), for display.
+    """
+    if not is_zero_decimal_currency(currency):
+        amount = amount / 100
+    return get_friendly_currency_amount(amount, currency)
 
 
 class QuerySetMock(QuerySet):

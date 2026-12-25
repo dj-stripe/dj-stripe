@@ -45,6 +45,16 @@ class CouponTest(TestCase):
         self.assertEqual(coupon.human_readable, "€10.00 EUR off forever")
         self.assertEqual(str(coupon), coupon.human_readable)
 
+    def test_human_readable_jpy_off_forever(self):
+        coupon = _make_coupon(
+            "coupon-test-amount-off-forever",
+            amount_off=500,
+            currency="jpy",
+            duration="forever",
+        )
+        self.assertEqual(coupon.human_readable, "500 JPY off forever")
+        self.assertEqual(str(coupon), coupon.human_readable)
+
     def test_human_readable_percent_off_forever(self):
         coupon = _make_coupon(
             "coupon-test-percent-off-forever",
