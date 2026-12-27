@@ -395,7 +395,7 @@ class ChargeManagerTest(TestCase):
             "Total amount is not correct.",
         )
         self.assertEqual(
-            535,
+            decimal.Decimal("5.35"),
             paid_totals["total_refunded"],
             "Total amount refunded is not correct.",
         )

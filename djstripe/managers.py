@@ -208,7 +208,7 @@ class ChargeManager(models.Manager):
         return self.filter(created__gte=start, created__lt=end)
 
     def paid_totals_for(self, year, month):
-        return (
+        totals = (
             self.during(year, month)
             .filter(stripe_data__paid=True)
             .aggregate(
@@ -218,6 +218,10 @@ class ChargeManager(models.Manager):
                 ),
             )
         )
+        # amount is stored in dollars, stripe_data's amount_refunded in cents.
+        if totals["total_refunded"] is not None:
+            totals["total_refunded"] = decimal.Decimal(totals["total_refunded"]) / 100
+        return totals
 
     def succeeded(self):
         return self.filter(status="succeeded")
